@@ -14,7 +14,7 @@
 	<name>dictionaryetl</name>
 	<description>ETL API for Data Dictionary</description>
 	<properties>
-		<java.version>24</java.version>
+		<java.version>25</java.version>
         <spotless.version>2.43.0</spotless.version>
         <testcontainers.version>1.21.4</testcontainers.version>
 		<datasource-proxy.version>1.4.1</datasource-proxy.version>
