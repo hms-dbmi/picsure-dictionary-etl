@@ -1,6 +1,5 @@
 package edu.harvard.dbmi.avillach.dictionaryetl.facetcategory;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -14,25 +13,17 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api")
 public class FacetCategoryController {
+
+    private final FacetCategoryService facetCategoryService;
+
     @Autowired
-    FacetCategoryRepository facetCategoryRepository;
-    @Autowired
-    FacetCategoryService categoryService;
-    FacetCategoryMetaRepository facetCategoryMetaRepository;
+    public FacetCategoryController(FacetCategoryService facetCategoryService) {
+        this.facetCategoryService = facetCategoryService;
+    }
 
     @GetMapping("/facetCategory")
     public ResponseEntity<List<FacetCategoryModel>> getAllFacetCategoryModels() {
-        try {
-            List<FacetCategoryModel> facetCategoryModels = new ArrayList<>(facetCategoryRepository.findAll());
-
-            if (facetCategoryModels.isEmpty()) {
-                return new ResponseEntity<>(HttpStatus.NO_CONTENT);
-            }
-            return new ResponseEntity<>(facetCategoryModels, HttpStatus.OK);
-        } catch (Exception e) {
-            System.out.println(e.getLocalizedMessage());
-            return new ResponseEntity<>(null, HttpStatus.INTERNAL_SERVER_ERROR);
-        }
+        return facetCategoryService.listAllResponse();
     }
 
     @PutMapping("/facetCategory")
@@ -40,46 +31,17 @@ public class FacetCategoryController {
         @RequestParam String name, @RequestParam String display,
         @RequestParam String description
     ) {
-
-        Optional<FacetCategoryModel> facetCategoryData = facetCategoryRepository.findByName(name);
-
-        if (facetCategoryData.isPresent()) {
-            // update already existing facetCategory
-            FacetCategoryModel existingFacetCategory = facetCategoryData.get();
-            existingFacetCategory.setDescription(description);
-            existingFacetCategory.setDisplay(display);
-            return new ResponseEntity<>(facetCategoryRepository.save(existingFacetCategory), HttpStatus.OK);
-        } else {
-            // add new facetCategory when facetCategory not present in data
-            try {
-                FacetCategoryModel newFacetCategory = facetCategoryRepository.save(new FacetCategoryModel(name, display, description));
-                return new ResponseEntity<>(newFacetCategory, HttpStatus.CREATED);
-            } catch (Exception e) {
-                System.out.println(e.getLocalizedMessage());
-                return new ResponseEntity<>(null, HttpStatus.INTERNAL_SERVER_ERROR);
-            }
-        }
-
+        return facetCategoryService.updateFacetCategory(name, display, description);
     }
 
     @DeleteMapping("/facet/category")
     public ResponseEntity<HttpStatus> deleteFacetCategory(@RequestParam String name) {
-
-        Optional<FacetCategoryModel> facetCategoryData = facetCategoryRepository.findByName(name);
-        if (facetCategoryData.isPresent()) {
-            facetCategoryRepository.delete(facetCategoryData.get());
-            return new ResponseEntity<>(HttpStatus.OK);
-        } else {
-            return new ResponseEntity<>(HttpStatus.NOT_FOUND);
-        }
-
+        return facetCategoryService.deleteFacetCategory(name);
     }
 
     @DeleteMapping("/facet/category/all")
     public ResponseEntity<HttpStatus> deleteAllFacetCategories(@RequestParam Optional<String> name) {
-
-        facetCategoryRepository.deleteAll();
-        return new ResponseEntity<>(HttpStatus.OK);
+        return facetCategoryService.deleteAllFacetCategories();
     }
 
 
@@ -91,7 +53,7 @@ public class FacetCategoryController {
     @Transactional
     @PutMapping("/facet/category/csv")
     public ResponseEntity<String> updateFacetCategoriesFromCSVs(@RequestBody String input) {
-        return categoryService.updateFacetCategoriesFromCSVs(input);
+        return facetCategoryService.updateFacetCategoriesFromCSVs(input);
     }
 
 }

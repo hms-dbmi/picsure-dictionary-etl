@@ -9,6 +9,8 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.Query;
 import jakarta.transaction.Transactional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -22,6 +24,8 @@ import java.util.stream.Collectors;
 
 @Service
 public class FacetCategoryService {
+
+    private static final Logger log = LoggerFactory.getLogger(FacetCategoryService.class);
 
     private final FacetCategoryRepository facetCategoryRepository;
     private final FacetCategoryMetaRepository facetCategoryMetaRepository;
@@ -51,6 +55,75 @@ public class FacetCategoryService {
 
     public List<FacetCategoryMeta> findFacetCategoryMetaByFacetCategoriesID(Long[] facetCategoryID) {
         return this.facetCategoryMetaRepository.findByFacetCategoryID(facetCategoryID);
+    }
+
+    /**
+     * Lists every facet category.
+     *
+     * @return 200 with the facet categories, 204 when there are none, or 500 when the lookup fails
+     */
+    public ResponseEntity<List<FacetCategoryModel>> listAllResponse() {
+        try {
+            List<FacetCategoryModel> facetCategoryModels = new ArrayList<>(facetCategoryRepository.findAll());
+
+            if (facetCategoryModels.isEmpty()) {
+                return new ResponseEntity<>(HttpStatus.NO_CONTENT);
+            }
+            return new ResponseEntity<>(facetCategoryModels, HttpStatus.OK);
+        } catch (Exception e) {
+            log.error("Could not list facet categories", e);
+            return new ResponseEntity<>(null, HttpStatus.INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    /**
+     * Creates the facet category, or overwrites the display and description when one with this name exists.
+     *
+     * @return 200 with the updated facet category, 201 with the new facet category, or 500 when the insert fails
+     */
+    public ResponseEntity<FacetCategoryModel> updateFacetCategory(String name, String display, String description) {
+        Optional<FacetCategoryModel> facetCategoryData = facetCategoryRepository.findByName(name);
+
+        if (facetCategoryData.isPresent()) {
+            FacetCategoryModel existingFacetCategory = facetCategoryData.get();
+            existingFacetCategory.setDescription(description);
+            existingFacetCategory.setDisplay(display);
+            return new ResponseEntity<>(facetCategoryRepository.save(existingFacetCategory), HttpStatus.OK);
+        } else {
+            try {
+                FacetCategoryModel newFacetCategory = facetCategoryRepository.save(new FacetCategoryModel(name, display, description));
+                return new ResponseEntity<>(newFacetCategory, HttpStatus.CREATED);
+            } catch (Exception e) {
+                log.error("Could not create the facet category", e);
+                return new ResponseEntity<>(null, HttpStatus.INTERNAL_SERVER_ERROR);
+            }
+        }
+    }
+
+    /**
+     * Deletes one facet category.
+     *
+     * @return 200 when the facet category was deleted, or 404 when none has this name
+     */
+    public ResponseEntity<HttpStatus> deleteFacetCategory(String name) {
+        Optional<FacetCategoryModel> facetCategoryData = facetCategoryRepository.findByName(name);
+
+        if (facetCategoryData.isPresent()) {
+            facetCategoryRepository.delete(facetCategoryData.get());
+            return new ResponseEntity<>(HttpStatus.OK);
+        } else {
+            return new ResponseEntity<>(HttpStatus.NOT_FOUND);
+        }
+    }
+
+    /**
+     * Deletes every facet category.
+     *
+     * @return 200 when the facet categories were deleted
+     */
+    public ResponseEntity<HttpStatus> deleteAllFacetCategories() {
+        facetCategoryRepository.deleteAll();
+        return new ResponseEntity<>(HttpStatus.OK);
     }
 
     public String getUpsertCategoryBatchQuery(List<FacetCategoryModel> catModels) {
