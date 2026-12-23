@@ -109,6 +109,13 @@ class DatasetControllerTest {
     }
 
     @Test
+    void updateDatasetsFromCsv_whenBodyEmpty_returnsBadRequestWithoutCallingTheLoader() throws Exception {
+        mockMvc.perform(put("/api/dataset/csv").content("")).andExpect(status().isBadRequest());
+
+        verifyNoInteractions(datasetMetadataService);
+    }
+
+    @Test
     void deleteAllDatasets_requiresTheDatasetRef() throws Exception {
         when(datasetService.deleteAllDatasets()).thenReturn(new ResponseEntity<>("All datasets deleted", HttpStatus.OK));
 
