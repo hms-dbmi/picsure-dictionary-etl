@@ -1,14 +1,6 @@
 package edu.harvard.dbmi.avillach.dictionaryetl.dataset;
 
-import com.opencsv.CSVReader;
-import com.opencsv.CSVReaderBuilder;
-import com.opencsv.RFC4180Parser;
-import com.opencsv.exceptions.CsvException;
-import edu.harvard.dbmi.avillach.dictionaryetl.concept.ConceptMetadataRepository;
-import edu.harvard.dbmi.avillach.dictionaryetl.concept.ConceptRepository;
 import edu.harvard.dbmi.avillach.dictionaryetl.consent.ConsentService;
-import edu.harvard.dbmi.avillach.dictionaryetl.facet.FacetConceptRepository;
-import edu.harvard.dbmi.avillach.dictionaryetl.facet.FacetRepository;
 import edu.harvard.dbmi.avillach.dictionaryetl.facet.FacetService;
 import jakarta.transaction.Transactional;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,153 +8,47 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.io.IOException;
-import java.io.StringReader;
-import java.util.*;
+import java.util.List;
+import java.util.Optional;
 
 @CrossOrigin(origins = "http://localhost:8081")
 @RestController
 @RequestMapping("/api")
 public class DatasetController {
-    @Autowired
-    DatasetRepository datasetRepository;
+
+    private final DatasetService datasetService;
+    private final DatasetMetadataService datasetMetadataService;
+    private final DatasetHarmonizationService datasetHarmonizationService;
+    private final ConsentService consentService;
+    private final FacetService facetService;
 
     @Autowired
-    FacetRepository facetRepository;
-
-    @Autowired
-    ConceptRepository conceptRepository;
-
-    @Autowired
-    ConceptMetadataRepository conceptMetadataRepository;
-
-    @Autowired
-    FacetConceptRepository facetConceptRepository;
-
-    @Autowired
-    private ConsentService consentService;
-
-    @Autowired
-    DatasetMetadataRepository datasetMetadataRepository;
-    @Autowired
-    DatasetHarmonizationRepository datasetHarmonizationRepository;
-    @Autowired
-    private DatasetService datasetService;
-    @Autowired
-    private FacetService facetService;
+    public DatasetController(
+        DatasetService datasetService, DatasetMetadataService datasetMetadataService,
+        DatasetHarmonizationService datasetHarmonizationService, ConsentService consentService, FacetService facetService
+    ) {
+        this.datasetService = datasetService;
+        this.datasetMetadataService = datasetMetadataService;
+        this.datasetHarmonizationService = datasetHarmonizationService;
+        this.consentService = consentService;
+        this.facetService = facetService;
+    }
 
     @GetMapping("/dataset")
     public ResponseEntity<List<DatasetModel>> getAllDatasetModels() {
-        try {
-            List<DatasetModel> datasetModels = new ArrayList<>(datasetRepository.findAll());
-
-            if (datasetModels.isEmpty()) {
-                return new ResponseEntity<>(HttpStatus.NO_CONTENT);
-            }
-            return new ResponseEntity<>(datasetModels, HttpStatus.OK);
-        } catch (Exception e) {
-            System.out.println(e.getLocalizedMessage());
-            return new ResponseEntity<>(null, HttpStatus.INTERNAL_SERVER_ERROR);
-        }
+        return datasetService.listAllResponse();
     }
 
     @PutMapping("/dataset")
     public ResponseEntity<DatasetModel> updateDataset(
-        @RequestParam String datasetRef, @RequestParam String fullName,
-        @RequestParam String abv, @RequestParam String desc
+        @RequestParam String datasetRef, @RequestParam String fullName, @RequestParam String abv, @RequestParam String desc
     ) {
-
-        Optional<DatasetModel> datasetData = datasetRepository.findByRef(datasetRef);
-
-        if (datasetData.isPresent()) {
-            // update already existing dataset
-            DatasetModel existingDataset = datasetData.get();
-            existingDataset.setAbbreviation(abv);
-            existingDataset.setDescription(desc);
-            existingDataset.setFullName(fullName);
-            return new ResponseEntity<>(datasetRepository.save(existingDataset), HttpStatus.OK);
-        } else {
-            // add new dataset when dataset not present in data
-            try {
-                DatasetModel newDataset = datasetRepository.save(new DatasetModel(datasetRef, fullName, abv, desc));
-                return new ResponseEntity<>(newDataset, HttpStatus.CREATED);
-            } catch (Exception e) {
-                System.out.println(e.getLocalizedMessage());
-                return new ResponseEntity<>(null, HttpStatus.INTERNAL_SERVER_ERROR);
-            }
-        }
-
+        return datasetService.updateDataset(datasetRef, fullName, abv, desc);
     }
 
-    @Transactional
     @PutMapping("/dataset/csv")
     public ResponseEntity<Object> updateDatasetsFromCsv(@RequestBody String input) {
-        DatasetService datasetService = new DatasetService(datasetRepository);
-        Map<String, Integer> headerMap;
-        List<String> metaColumnNames = new ArrayList<>();
-        List<String[]> datasets;
-        RFC4180Parser csvParser = new RFC4180Parser();
-        try (CSVReader reader = new CSVReaderBuilder(new StringReader(input)).withCSVParser(csvParser).build()) {
-            String[] header = reader.readNext();
-            headerMap = datasetService.buildCsvInputsHeaderMap(header);
-            String[] coreDatasetHeaders = {"ref", "full_name", "abbreviation", "description"};
-            if (!headerMap.keySet().containsAll(Arrays.asList(coreDatasetHeaders))) {
-                return new ResponseEntity<>("Headers in dataset ingest file incorrect", HttpStatus.BAD_REQUEST);
-            } else {
-                headerMap.keySet().forEach(k -> {
-                    if (!Arrays.asList(coreDatasetHeaders).contains(k)) {
-                        metaColumnNames.add(k);
-                    }
-                });
-            }
-            datasets = reader.readAll();
-            datasets.remove(header);
-        } catch (IOException | CsvException e) {
-            return new ResponseEntity<>(
-                "Error reading dataset ingestion csv. Error: \n" + Arrays.toString(e.getStackTrace()),
-                HttpStatus.BAD_REQUEST
-            );
-        }
-        if (datasets.isEmpty()) {
-            return new ResponseEntity<>("No csv records found in dataset input file.", HttpStatus.BAD_REQUEST);
-        }
-        int datasetUpdateCount = 0;
-        int metaUpdateCount = 0;
-
-        for (String[] dataset : datasets) {
-            String ref = dataset[headerMap.get("ref")];
-            String fullName = dataset[headerMap.get("full_name")];
-            String abbreviation = dataset[headerMap.get("abbreviation")];
-            String description = dataset[headerMap.get("description")];
-            Optional<DatasetModel> datasetData = datasetRepository.findByRef(ref);
-            DatasetModel datasetModel;
-            if (datasetData.isPresent()) {
-                // update already existing dataset
-                datasetModel = datasetData.get();
-                datasetModel.setAbbreviation(abbreviation);
-                datasetModel.setDescription(description);
-                datasetModel.setFullName(fullName);
-            } else {
-                // add new dataset when dataset not present in data
-                datasetModel = new DatasetModel(ref, fullName, abbreviation, description);
-            }
-            datasetRepository.save(datasetModel);
-            datasetUpdateCount++;
-            for (String key : metaColumnNames) {
-                String value = dataset[headerMap.get(key)];
-                if (!value.isBlank()) {
-                    DatasetMetadataModel dmModel = datasetMetadataRepository.findByDatasetIdAndKey(datasetModel.getDatasetId(), key)
-                        .orElse(new DatasetMetadataModel(datasetModel.getDatasetId(), key, value));
-                    dmModel.setValue(value);
-                    datasetMetadataRepository.save(dmModel);
-                    metaUpdateCount++;
-                }
-            }
-        }
-        return new ResponseEntity<>(
-            "Successfully created/updated " + datasetUpdateCount + " datasets and " + metaUpdateCount
-                + " dataset metadata entries from input csv.", HttpStatus.CREATED
-        );
+        return datasetMetadataService.updateDatasetsFromCsv(input);
     }
 
     @Transactional
@@ -183,123 +69,37 @@ public class DatasetController {
 
     @DeleteMapping("/dataset/all")
     public ResponseEntity<String> deleteAllDatasets(@RequestParam String datasetRef) {
-        datasetRepository.deleteAll();
-        return new ResponseEntity<>("All datasets deleted", HttpStatus.OK);
+        return datasetService.deleteAllDatasets();
     }
 
     @GetMapping("/dataset/metadata")
-    public ResponseEntity<List<DatasetMetadataModel>> getAllDatasetMetadataModels(
-        @RequestParam Optional<String> datasetRef
-    ) {
-        try {
-            List<DatasetMetadataModel> datasetMetadataModels = new ArrayList<>();
-
-            if (datasetRef.isEmpty()) {
-                // get all dataset metadata in dictionary
-                System.out.println("Hitting datasetMetadata");
-                datasetMetadataModels.addAll(datasetMetadataRepository.findAll());
-            } else {
-                // get all dataset metadata in specific dataset
-                Long datasetId = datasetRepository.findByRef(datasetRef.get()).get().getDatasetId();
-                datasetMetadataModels.addAll(datasetMetadataRepository.findByDatasetId(datasetId));
-
-            }
-            if (datasetMetadataModels.isEmpty()) {
-                return new ResponseEntity<>(HttpStatus.NO_CONTENT);
-            }
-            return new ResponseEntity<>(datasetMetadataModels, HttpStatus.OK);
-        } catch (Exception e) {
-            System.out.println(e.getLocalizedMessage());
-            return new ResponseEntity<>(null, HttpStatus.INTERNAL_SERVER_ERROR);
-        }
+    public ResponseEntity<List<DatasetMetadataModel>> getAllDatasetMetadataModels(@RequestParam Optional<String> datasetRef) {
+        return datasetMetadataService.listAllResponse(datasetRef);
     }
 
     @PutMapping("/dataset/metadata")
     public ResponseEntity<DatasetMetadataModel> updateDatasetMetadata(
-        @RequestParam String datasetRef, @RequestParam String key,
-        @RequestParam String values
+        @RequestParam String datasetRef, @RequestParam String key, @RequestParam String values
     ) {
-        Long datasetId = datasetRepository.findByRef(datasetRef).get().getDatasetId();
-        Optional<DatasetMetadataModel> datasetMetadataData = datasetMetadataRepository.findByDatasetIdAndKey(datasetId, key);
-
-        try {
-            if (datasetMetadataData.isPresent()) {
-                // update already existing datasetMetadata
-                DatasetMetadataModel existingDatasetMetadata = datasetMetadataData.get();
-                existingDatasetMetadata.setValue(values);
-                return new ResponseEntity<>(datasetMetadataRepository.save(existingDatasetMetadata), HttpStatus.OK);
-            } else {
-                // add new datasetMetadata when datasetMetadata not present in data
-                try {
-                    DatasetMetadataModel newDatasetMetadata =
-                        datasetMetadataRepository.save(new DatasetMetadataModel(datasetId, key, values));
-                    return new ResponseEntity<>(newDatasetMetadata, HttpStatus.CREATED);
-                } catch (Exception e) {
-                    System.out.println(e.getLocalizedMessage());
-                    return new ResponseEntity<>(null, HttpStatus.INTERNAL_SERVER_ERROR);
-                }
-            }
-        } catch (Exception e) {
-            System.out.println(e.getLocalizedMessage());
-            return new ResponseEntity<>(null, HttpStatus.INTERNAL_SERVER_ERROR);
-        }
-
+        return datasetMetadataService.updateDatasetMetadata(datasetRef, key, values);
     }
 
     @DeleteMapping("/dataset/metadata")
     public ResponseEntity<DatasetMetadataModel> deleteDatasetMetadata(@RequestParam String datasetRef, @RequestParam String key) {
-
-        Long datasetId = datasetRepository.findByRef(datasetRef).get().getDatasetId();
-        Optional<DatasetMetadataModel> datasetMetadataData = datasetMetadataRepository.findByDatasetIdAndKey(datasetId, key);
-
-        if (datasetMetadataData.isPresent()) {
-            datasetMetadataRepository.delete(datasetMetadataData.get());
-            return new ResponseEntity<>(HttpStatus.NO_CONTENT);
-        } else {
-            return new ResponseEntity<>(HttpStatus.NOT_FOUND);
-        }
+        return datasetMetadataService.deleteDatasetMetadata(datasetRef, key);
     }
 
     @PutMapping("/dataset/harmonization")
     public ResponseEntity<DatasetHarmonizationModel> updateDatasetHarmonization(
-        @RequestParam String harmonizedDatasetRef,
-        @RequestParam String sourceDatasetRef
+        @RequestParam String harmonizedDatasetRef, @RequestParam String sourceDatasetRef
     ) {
-        Long harmonizedDatasetId = datasetRepository.findByRef(harmonizedDatasetRef).get().getDatasetId();
-        Long sourceDatasetId = datasetRepository.findByRef(sourceDatasetRef).get().getDatasetId();
-        Optional<DatasetHarmonizationModel> existingHarmonization =
-            datasetHarmonizationRepository.findBySourceDatasetIdAndHarmonizedDatasetId(sourceDatasetId, harmonizedDatasetId);
-        if (existingHarmonization.isEmpty()) {
-            try {
-                DatasetHarmonizationModel newDatasetHarmonization =
-                    datasetHarmonizationRepository.save(new DatasetHarmonizationModel(harmonizedDatasetId, sourceDatasetId));
-                return new ResponseEntity<>(newDatasetHarmonization, HttpStatus.CREATED);
-            } catch (Exception e) {
-                System.out.println(e.getLocalizedMessage());
-                return new ResponseEntity<>(null, HttpStatus.INTERNAL_SERVER_ERROR);
-            }
-        } else {
-            return new ResponseEntity<>(existingHarmonization.get(), HttpStatus.CREATED);
-        }
-
+        return datasetHarmonizationService.updateDatasetHarmonization(harmonizedDatasetRef, sourceDatasetRef);
     }
 
     @DeleteMapping("/dataset/harmonization")
     public ResponseEntity<DatasetHarmonizationModel> deleteDatasetHarmonization(
-        @RequestParam String harmonizedDatasetRef,
-        @RequestParam String sourceDatasetRef
+        @RequestParam String harmonizedDatasetRef, @RequestParam String sourceDatasetRef
     ) {
-
-        Long harmonizedDatasetId = datasetRepository.findByRef(harmonizedDatasetRef).get().getDatasetId();
-        Long sourceDatasetId = datasetRepository.findByRef(sourceDatasetRef).get().getDatasetId();
-        Optional<DatasetHarmonizationModel> datasetHarmonizationData =
-            datasetHarmonizationRepository.findBySourceDatasetIdAndHarmonizedDatasetId(sourceDatasetId, harmonizedDatasetId);
-
-        if (datasetHarmonizationData.isPresent()) {
-            datasetHarmonizationRepository.delete(datasetHarmonizationData.get());
-            return new ResponseEntity<>(HttpStatus.NO_CONTENT);
-        } else {
-            return new ResponseEntity<>(HttpStatus.NOT_FOUND);
-        }
+        return datasetHarmonizationService.deleteDatasetHarmonization(harmonizedDatasetRef, sourceDatasetRef);
     }
 }
