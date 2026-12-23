@@ -223,6 +223,44 @@ class DatasetMetadataServiceTest {
     }
 
     @Test
+    void updateDatasetsFromCsv_whenOnlyANewline_returnsBadRequest() {
+        ResponseEntity<Object> response = datasetMetadataService.updateDatasetsFromCsv("\n");
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertEquals("Headers in dataset ingest file incorrect", response.getBody());
+        verifyNoInteractions(datasetService, datasetMetadataRepository);
+    }
+
+    @Test
+    void updateDatasetsFromCsv_whenRefRepeats_countsBothRowsAndKeepsTheLast() {
+        DatasetModel existing = givenDataset("REF");
+        String csv = CSV_HEADER + "\nREF,first name,first abv,first desc\nREF,last name,last abv,last desc\n";
+
+        ResponseEntity<Object> response = datasetMetadataService.updateDatasetsFromCsv(csv);
+
+        assertEquals("Successfully created/updated 2 datasets and 0 dataset metadata entries from input csv.", response.getBody());
+        assertDataset(existing, "REF", "last name", "last abv", "last desc");
+    }
+
+    /**
+     * Documents today's behavior: a repeated header is accepted without an error, and only its last column is read.
+     */
+    @Test
+    void updateDatasetsFromCsv_whenHeaderRepeats_currentlyReadsOnlyTheLastColumn() {
+        DatasetModel existing = givenDataset("REF");
+        when(datasetMetadataRepository.findByDatasetIdAndKey(DATASET_ID, "design")).thenReturn(Optional.empty());
+        String csv = CSV_HEADER + ",description,design,design\nREF,name,abv,first desc,last desc,first design,last design\n";
+
+        ResponseEntity<Object> response = datasetMetadataService.updateDatasetsFromCsv(csv);
+
+        assertEquals("Successfully created/updated 1 datasets and 1 dataset metadata entries from input csv.", response.getBody());
+        assertDataset(existing, "REF", "name", "abv", "last desc");
+        ArgumentCaptor<DatasetMetadataModel> saved = ArgumentCaptor.forClass(DatasetMetadataModel.class);
+        verify(datasetMetadataRepository).save(saved.capture());
+        assertMetadata(saved.getValue(), "design", "last design");
+    }
+
+    @Test
     void updateDatasetsFromCsv_commitsTheUploadOnce() {
         givenDataset("REF");
 
@@ -244,6 +282,22 @@ class DatasetMetadataServiceTest {
 
         savedDatasets(1);
         verify(transactionManager).getTransaction(any());
+        verify(transactionManager).rollback(any());
+        verify(transactionManager, never()).commit(any());
+    }
+
+    /**
+     * Documents today's behavior, which is not a requirement: a blank line is read as a one-column row, so it fails the whole upload with
+     * an unhandled exception instead of being skipped or rejected with a 400.
+     */
+    @Test
+    void updateDatasetsFromCsv_whenFileEndsWithABlankLine_currentlyThrowsAndRollsBackTheUpload() {
+        givenDataset("REF");
+        DatasetMetadataService service = transactionalService();
+
+        assertThrows(ArrayIndexOutOfBoundsException.class, () -> service.updateDatasetsFromCsv(CSV_HEADER + "\nREF,name,abv,desc\n\n"));
+
+        savedDatasets(1);
         verify(transactionManager).rollback(any());
         verify(transactionManager, never()).commit(any());
     }
